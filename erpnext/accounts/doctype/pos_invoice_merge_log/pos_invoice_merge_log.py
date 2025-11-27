@@ -10,7 +10,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.model.mapper import map_child_doc, map_doc
 from frappe.query_builder import DocType
-from frappe.utils import cint, flt, get_time, getdate, nowdate, nowtime
+from frappe.utils import cint, flt, get_time, getdate, get_datetime, nowdate, nowtime
 from frappe.utils.background_jobs import enqueue, is_job_enqueued
 from frappe.utils.scheduler import is_scheduler_inactive
 
@@ -214,13 +214,17 @@ class POSInvoiceMergeLog(Document):
 		rounded_total, base_rounded_total = 0, 0
 
 		loyalty_amount_sum, loyalty_points_sum, idx = 0, 0, 1
+		latest_posting_dt = None
 
 		for doc in data:
 			map_doc(doc, invoice, table_map={"doctype": invoice.doctype})
 
-			if doc.get("posting_date"):
-				invoice.posting_date = getdate(doc.posting_date)
-				invoice.posting_time = get_time(doc.posting_time)
+			doc_posting_date = doc.get("posting_date")
+			doc_posting_time = doc.get("posting_time")
+			if doc_posting_date:
+				datetime_value = get_datetime(f"{doc_posting_date} {doc_posting_time or '00:00:00'}")
+				if not latest_posting_dt or datetime_value > latest_posting_dt:
+					latest_posting_dt = datetime_value
 
 			if doc.redeem_loyalty_points:
 				invoice.loyalty_redemption_account = doc.loyalty_redemption_account
@@ -284,6 +288,10 @@ class POSInvoiceMergeLog(Document):
 			invoice.redeem_loyalty_points = 1
 			invoice.loyalty_points = loyalty_points_sum
 			invoice.loyalty_amount = loyalty_amount_sum
+
+		if latest_posting_dt:
+			invoice.posting_date = getdate(latest_posting_dt)
+			invoice.posting_time = get_time(latest_posting_dt.time())
 
 		invoice.set("items", items)
 		invoice.set("payments", payments)
