@@ -320,6 +320,7 @@
    "link_to": "Items To Be Requested",
    "link_type": "Report",
    "onboard": 0,
+   "report_ref_doctype": "Serial No",
    "type": "Link"
   },
   {
@@ -330,6 +331,7 @@
    "link_to": "Delayed Item Report",
    "link_type": "Report",
    "onboard": 0,
+   "report_ref_doctype": "Serial No",
    "type": "Link"
   },
   {
@@ -340,6 +342,7 @@
    "link_to": "Delayed Order Report",
    "link_type": "Report",
    "onboard": 0,
+   "report_ref_doctype": "Serial No",
    "type": "Link"
   },
   {
@@ -614,6 +617,7 @@
    "link_to": "Shipment",
    "link_type": "DocType",
    "onboard": 0,
+   "report_ref_doctype": "Stock Ledger Entry",
    "type": "Link"
   },
   {
@@ -775,8 +779,8 @@
    "type": "Link"
   }
  ],
- "modified": "2026-10-04 23:10:00.000000",
- "modified_by": "Administrator",
+ "modified": "2026-02-19 12:59:40.271653",
+ "modified_by": "o.kamadani@pro-wave.net",
  "module": "Stock",
  "module_onboarding": "Stock Onboarding",
  "name": "Stock",
@@ -800,22 +804,22 @@
  "quick_lists": [],
  "restrict_to_domain": "",
  "roles": [],
- "sequence_id": 7.0,
- "shortcuts": [],
- "sidebar_items": [
+ "sequence_id": 9.0,
+ "shortcuts": [
   {
-   "child": 0,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "icon": "house",
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Home",
-   "link_to": "Stock",
-   "link_type": "Workspace",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
+   "color": "Green",
+   "format": "{}  Available",
+   "label": "Item",
+   "link_to": "Item",
+   "stats_filter": "{\n    \"disabled\" : 0\n}",
+   "type": "DocType"
+  },
+  {
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Learn Inventory Management",
+   "type": "URL",
+   "url": "https://frappe.school/courses/inventory-management?utm_source=in_app"
   },
   {
    "child": 0,
@@ -1226,10 +1230,8 @@
    "keep_closed": 0,
    "label": "Stock Ledger",
    "link_to": "Stock Ledger",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
+   "report_ref_doctype": "Stock Ledger Entry",
+   "type": "Report"
   },
   {
    "child": 1,
@@ -1239,10 +1241,8 @@
    "keep_closed": 0,
    "label": "Stock Balance",
    "link_to": "Stock Balance",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
+   "report_ref_doctype": "Stock Ledger Entry",
+   "type": "Report"
   },
   {
    "child": 1,
@@ -1545,7 +1545,5 @@
    "type": "Link"
   }
  ],
- "standard": 1,
- "title": "Stock",
- "type": "Workspace"
+ "title": "Stock"
 }

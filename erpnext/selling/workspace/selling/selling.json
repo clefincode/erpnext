@@ -13,8 +13,8 @@
  "doctype": "Workspace",
  "for_user": "",
  "hide_custom": 0,
- "icon": "store",
- "idx": 0,
+ "icon": "sell",
+ "idx": 6,
  "is_hidden": 0,
  "label": "Selling",
  "links": [
@@ -1181,32 +1181,27 @@
    "open_in_new_tab": 0,
    "show_arrow": 0,
    "type": "Link"
-  },
+  }
+ ],
+ "modified": "2026-02-19 12:59:40.153816",
+ "modified_by": "o.kamadani@pro-wave.net",
+ "module": "Selling",
+ "name": "Selling",
+ "number_cards": [],
+ "owner": "Administrator",
+ "parent_page": "",
+ "public": 1,
+ "quick_lists": [],
+ "restrict_to_domain": "",
+ "roles": [],
+ "sequence_id": 8.0,
+ "shortcuts": [
   {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Pending SO Items For Purchase Request",
-   "link_to": "Pending SO Items For Purchase Request",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
-  },
-  {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Sales Funnel",
-   "link_to": "sales-funnel",
-   "link_type": "Page",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
+   "color": "Grey",
+   "doc_view": "List",
+   "label": "Learn Sales Management",
+   "type": "URL",
+   "url": "https://frappe.school/courses/sales-management-course?utm_source=in_app"
   },
   {
    "child": 1,
@@ -1248,17 +1243,13 @@
    "type": "Link"
   },
   {
-   "child": 1,
-   "collapsible": 1,
-   "default_workspace": 0,
-   "indent": 0,
-   "keep_closed": 0,
-   "label": "Sales Order Trends",
-   "link_to": "Sales Order Trends",
-   "link_type": "Report",
-   "open_in_new_tab": 0,
-   "show_arrow": 0,
-   "type": "Link"
+   "color": "Grey",
+   "format": "{} Open",
+   "label": "Sales Analytics",
+   "link_to": "Sales Analytics",
+   "report_ref_doctype": "Sales Order",
+   "stats_filter": "{ \"Status\": \"Open\" }",
+   "type": "Report"
   },
   {
    "child": 1,
@@ -1301,7 +1292,5 @@
    "type": "Link"
   }
  ],
- "standard": 1,
- "title": "Selling",
- "type": "Workspace"
+ "title": "Selling"
 }

@@ -25,6 +25,7 @@
    "in_list_view": 1,
    "label": "Supplier Part Number",
    "print_width": "200px",
+   "reqd": 1,
    "width": "200px"
   },
   {
@@ -32,6 +33,7 @@
    "fieldtype": "Column Break"
   }
  ],
+ "grid_page_length": 50,
  "idx": 1,
  "istable": 1,
  "links": [],
@@ -42,7 +44,7 @@
  "owner": "Administrator",
  "permissions": [],
  "row_format": "Dynamic",
- "sort_field": "creation",
+ "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
  "track_changes": 1

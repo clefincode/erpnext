@@ -801,8 +801,8 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2026-11-15 00:15:39.543329",
- "modified_by": "Administrator",
+ "modified": "2025-12-01 19:14:27.043493",
+ "modified_by": "ahmad@clefincode.com",
  "module": "Accounts",
  "name": "Payment Entry",
  "naming_rule": "By \"Naming Series\" field",

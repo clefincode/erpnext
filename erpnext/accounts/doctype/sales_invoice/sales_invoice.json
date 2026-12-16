@@ -2368,8 +2368,8 @@
    "link_fieldname": "consolidated_invoice"
   }
  ],
- "modified": "2026-11-16 04:16:51.560603",
- "modified_by": "Administrator",
+ "modified": "2025-12-01 19:12:39.751891",
+ "modified_by": "ahmad@clefincode.com",
  "module": "Accounts",
  "name": "Sales Invoice",
  "naming_rule": "By \"Naming Series\" field",
