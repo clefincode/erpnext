@@ -1998,11 +1998,21 @@ erpnext.TransactionController = class TransactionController extends erpnext.taxe
 					frappe.run_serially([
 						() => {
 							if (r.message.parent.price_list_currency)
-								me.frm.set_value("price_list_currency", r.message.parent.price_list_currency);
+							{
+								if (me.frm && me.frm.fields_dict && me.frm.fields_dict["price_list_currency"]) {
+								    me.frm.set_value("price_list_currency", r.message.parent.price_list_currency);
+								}
+							}
+								
 						},
 						() => {
 							if (r.message.parent.plc_conversion_rate)
-								me.frm.set_value("plc_conversion_rate", r.message.parent.plc_conversion_rate);
+							{
+								if (me.frm && me.frm.fields_dict && me.frm.fields_dict["plc_conversion_rate"]) {
+								    me.frm.set_value("plc_conversion_rate", r.message.parent.plc_conversion_rate);
+								}
+							}
+								
 						},
 						() => {
 							if(args.items.length) {

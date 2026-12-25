@@ -52,6 +52,7 @@ erpnext.PointOfSale.ItemSelector = class {
 		}
 
 		this.get_items({}).then(({ message }) => {
+			console.log('get_items 1 ')
 			this.render_item_list(message.items);
 		});
 	}
@@ -367,15 +368,15 @@ erpnext.PointOfSale.ItemSelector = class {
 			}
 		}
 
-		this.get_items({ search_term }).then(({ message }) => {			
+		this.get_items({ search_term }).then(({ message }) => {	
 			const me = this;
 			const { items, serial_no, batch_no, barcode } = message;
 			if (search_term && !barcode) {
-				this.search_index[selling_price_list][search_term] = items;
+				this.search_index[search_term] = items;
+				
 			}
 			this.items = items;
 			this.render_item_list(items);
-			
 			this.auto_add_item && this.items.length == 1 && this.add_filtered_item_to_cart();
 		});
 	}

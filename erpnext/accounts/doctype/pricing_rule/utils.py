@@ -248,11 +248,7 @@ def _get_pricing_rules(apply_on, args, values):
             conditions=conditions,
         )
 
-	frappe.log_error(
-	    title="Executing Pricing Rule Query",
-	    message=f"Query:\n{query}\n\nValues:\n{frappe.as_json(values)}"
-	)
-	
+
 
 
 	pricing_rules = (
@@ -282,7 +278,6 @@ def _get_pricing_rules(apply_on, args, values):
 		or []
 	)
 
-	frappe.log_error('pricing_rules',pricing_rules)
 
 	return pricing_rules
 
@@ -395,6 +390,54 @@ def get_other_conditions(conditions, values, args):
 		conditions += """ and %(transaction_date)s between ifnull(`tabPricing Rule`.valid_from, '2000-01-01')
 			and ifnull(`tabPricing Rule`.valid_upto, '2500-12-31')"""
 		values['transaction_date'] = args.get('transaction_date')
+
+	transaction_type = args.get("transaction_type") if hasattr(args, "get") else None
+
+	if not transaction_type:
+		doctype = None
+		if hasattr(args, "get"):
+			doctype = args.get("doctype")
+		if not doctype and hasattr(args, "doctype"):
+			doctype = getattr(args, "doctype")
+
+		selling_doctypes = {
+			"Opportunity",
+			"Quotation",
+			"Quotation Item",
+			"Sales Order",
+			"Sales Order Item",
+			"Delivery Note",
+			"Delivery Note Item",
+			"Sales Invoice",
+			"Sales Invoice Item",
+			"POS Invoice",
+			"POS Invoice Item",
+		}
+
+		buying_doctypes = {
+			"Material Request",
+			"Supplier Quotation",
+			"Purchase Order",
+			"Purchase Order Item",
+			"Purchase Receipt",
+			"Purchase Receipt Item",
+			"Purchase Invoice",
+			"Purchase Invoice Item",
+		}
+
+		if doctype in selling_doctypes:
+			transaction_type = "selling"
+		elif doctype in buying_doctypes:
+			transaction_type = "buying"
+		elif hasattr(args, "customer") and getattr(args, "customer"):
+			transaction_type = "selling"
+		elif hasattr(args, "supplier") and getattr(args, "supplier"):
+			transaction_type = "buying"
+
+	if transaction_type == "selling":
+		conditions += " and ifnull(`tabPricing Rule`.selling, 0) = 1"
+	elif transaction_type == "buying":
+		conditions += " and ifnull(`tabPricing Rule`.buying, 0) = 1"
 
 	return conditions
 # end custom update:
@@ -682,7 +725,6 @@ def get_qty_amount_data_for_cumulative(pr_doc, doc, items=None):
 
 
 def apply_pricing_rule_on_transaction(doc):
-	frappe.log_error("yyyyyyyyyyyyyyy", frappe.as_json(doc))
 
 	conditions = "apply_on = 'Transaction'"
 

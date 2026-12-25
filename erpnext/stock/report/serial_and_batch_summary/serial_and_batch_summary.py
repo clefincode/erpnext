@@ -14,7 +14,7 @@ def execute(filters=None):
 
 def get_data(filters):
 	filter_conditions = get_filter_conditions(filters)
-
+	frappe.log_error(f"filter_conditions: {filter_conditions}", "Serial and Batch Summary Report")
 	return frappe.get_all(
 		"Serial and Batch Bundle",
 		fields=[

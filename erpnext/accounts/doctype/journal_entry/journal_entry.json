@@ -549,6 +549,7 @@
    "read_only": 1
   }
  ],
+ "grid_page_length": 50,
  "icon": "fa fa-file-text",
  "idx": 176,
  "is_submittable": 1,
@@ -561,8 +562,8 @@
    "table_fieldname": "payment_entries"
   }
  ],
- "modified": "2024-12-24 17:17:14.017428",
- "modified_by": "Administrator",
+ "modified": "2025-11-05 15:39:23.710581",
+ "modified_by": "ahmad@clefincode.com",
  "module": "Accounts",
  "name": "Journal Entry",
  "naming_rule": "By \"Naming Series\" field",
@@ -606,6 +607,7 @@
    "role": "Auditor"
   }
  ],
+ "row_format": "Dynamic",
  "search_fields": "voucher_type,posting_date, due_date, cheque_no",
  "sort_field": "modified",
  "sort_order": "DESC",

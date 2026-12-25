@@ -603,9 +603,29 @@ erpnext.PointOfSale.Controller = class {
 		this.page.set_indicator(this.pos_profile, "blue");
 	}
 
+	findExistingRow(itemLike) {
+		const normalize_batch = (value) => {
+			return value && value !== "null" ? value : null;
+		};
+		const incoming_batch = normalize_batch(itemLike.batch_no);
+
+		return (this.frm.doc.items || []).find((row) => {
+			if (row.item_code !== itemLike.item_code) {
+				return false;
+			}
+
+			const row_batch = normalize_batch(row.batch_no);
+			if (incoming_batch) {
+				return row_batch === incoming_batch;
+			}
+
+			return !row_batch;
+		});
+	}
+
 	async on_cart_update(args) {
 		frappe.dom.freeze();
-		let item_row = undefined;
+		let item_row = undefined; 
 		try {
 			let { field, value, item } = args;
 			item_row = this.get_item_from_frm(item);
@@ -664,10 +684,42 @@ erpnext.PointOfSale.Controller = class {
 				}
 			}
 			else {
+			
+				const { item_code, batch_no, serial_no, rate, uom, stock_uom } = item;
+				const existing = this.findExistingRow(item);
+
+				if (existing) {
+					let add_qty = 0;
+					if (field === "qty") add_qty = flt(value);
+					if (field === "serial_no") add_qty = (serial_no || "").split("\n").filter(Boolean).length || 0;
+
+					const new_qty = flt(existing.qty) + add_qty;
+
+					if (new_qty > 0 && !this.allow_negative_stock) {
+						const qty_needed = new_qty * existing.conversion_factor;
+						await this.check_stock_availability(existing, qty_needed, this.frm.doc.set_warehouse, batch_no);
+					}
+
+					await frappe.model.set_value(existing.doctype, existing.name, "qty", new_qty);
+
+					if (serial_no) {
+						await frappe.model.set_value(
+							existing.doctype,
+							existing.name,
+							"serial_no",
+							(existing.serial_no ? existing.serial_no + "\n" : "") + serial_no
+						);
+					}
+
+					item_row = existing;
+					this.update_cart_html(item_row);
+					return item_row;
+				}
+
 				
 				if (!this.frm.doc.customer) return this.raise_customer_selection_alert();
 
-				const { item_code, batch_no, serial_no, rate, uom, stock_uom } = item;
+				
 
 				if (!item_code) return;
 
@@ -713,6 +765,117 @@ erpnext.PointOfSale.Controller = class {
 			return item_row; // eslint-disable-line no-unsafe-finally
 		}
 	}
+
+	// async on_cart_update(args) {
+	// 	frappe.dom.freeze();
+	// 	let item_row = undefined;
+	// 	try {
+	// 		let { field, value, item } = args;
+	// 		item_row = this.get_item_from_frm(item);
+	// 		let { name, item_code, batch_no, uom, rate } = item
+	// 		const item_row_exists = !$.isEmptyObject(item_row);
+
+	// 		const from_selector = field === "qty" && value === "+1";
+	// 		if (from_selector) value = flt(item_row.qty) + flt(value);
+
+	// 		if (item_row_exists) {
+				
+
+	// 			if (field === "qty") value = flt(value);
+
+	// 			if (["qty", "conversion_factor"].includes(field) && value > 0 && !this.allow_negative_stock) {
+	// 				const qty_needed =
+	// 					field === "qty" ? value * item_row.conversion_factor : item_row.qty * value;
+	// 				await this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse , batch_no);
+	// 			}
+
+	// 			if (this.is_current_item_being_edited(item_row) || from_selector) {
+	// 				var actual_qty = 0;
+	// 				if(item_row.batch_no)
+	// 				{
+	// 					await frappe.call({
+	// 						method:'erpnext.stock.doctype.batch.batch.get_batch_qty',
+	// 						args: {
+	// 							"batch_no":item_row.batch_no,
+	// 							"warehouse":item_row.warehouse,
+	// 							"consider_negative_batches":true
+							
+	// 						},
+	// 						callback: function (r) {
+	// 						  if(r.message)
+	// 						  {
+	// 							actual_qty=r.message;
+	// 						  }
+							  
+	// 						},
+	// 					})
+	// 					await frappe.model.set_value(item_row.doctype, item_row.name, 'actual_qty', actual_qty);
+
+	// 				}
+			
+	// 				await frappe.model.set_value(item_row.doctype, item_row.name, field, value);
+	// 				item_row.actual_qty=actual_qty;
+	// 				if (item.serial_no && from_selector) {
+	// 					await frappe.model.set_value(
+	// 						item_row.doctype,
+	// 						item_row.name,
+	// 						"serial_no",
+	// 						item_row.serial_no + `\n${item.serial_no}`
+	// 					);
+	// 				}
+	// 				this.update_cart_html(item_row);
+	// 			}
+	// 		}
+	// 		else {
+				
+	// 			if (!this.frm.doc.customer) return this.raise_customer_selection_alert();
+
+	// 			const { item_code, batch_no, serial_no, rate, uom, stock_uom } = item;
+
+	// 			if (!item_code) return;
+
+	// 			if (rate == undefined || rate == 0) {
+	// 				frappe.show_alert({
+	// 					message: __("Price is not set for the item."),
+	// 					indicator: "orange",
+	// 				});
+	// 				frappe.utils.play_sound("error");
+	// 				return;
+	// 			}
+	// 			const new_item = { item_code, batch_no, rate, uom, [field]: value, stock_uom };
+
+	// 			if (serial_no) {
+	// 				await this.check_serial_no_availablilty(item_code, this.frm.doc.set_warehouse, serial_no);
+	// 				new_item["serial_no"] = serial_no;
+	// 			}
+
+	// 			new_item["use_serial_batch_fields"] = 1;
+	// 			new_item["warehouse"] = this.settings.warehouse;
+	// 			if (field === "serial_no") new_item["qty"] = value.split(`\n`).length || 0;
+
+	// 			item_row = this.frm.add_child("items", new_item);
+
+	// 			if (field === "qty" && value !== 0 && !this.allow_negative_stock) {
+	// 				const qty_needed = value * item_row.conversion_factor;
+	// 				await this.check_stock_availability(item_row, qty_needed, this.frm.doc.set_warehouse , batch_no);
+	// 			}
+
+	// 			await this.trigger_new_item_events(item_row);
+
+	// 			await this.validate_batch_no(item_row);
+
+	
+	// 			if(item_row.price_list_rate == 0 || item_row.rate == 0 ){					
+	// 				// this.validate_price(item_row);
+	// 			}
+	// 		}
+	// 	} catch (error) {
+	// 		console.log(error);
+	// 	} finally {
+	// 		frappe.dom.unfreeze();
+	// 		return item_row; // eslint-disable-line no-unsafe-finally
+	// 	}
+	// }
 	// custom update
 	validate_price(item) {
 		let msg = frappe.msgprint({
@@ -810,8 +973,11 @@ erpnext.PointOfSale.Controller = class {
 	}
 	
 	async validate_batch_no(item_row) {
+		console.log(item_row);
 		if(!item_row.batch_no)
 		{
+			if (item_row.has_batch_no)
+			{
 			frappe.db.get_list('Batch', {
 				filters: {
 					item: item_row.item_code
@@ -826,6 +992,7 @@ erpnext.PointOfSale.Controller = class {
 					dialog.get_close_btn().hide();
 				}
 			});
+			}
 		}
 		else
 		{

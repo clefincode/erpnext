@@ -79,6 +79,8 @@ def make_packing_list(doc):
 				item_data = get_packed_item_details(bundle_item.item_code, doc.company)
 				update_packed_item_basic_data(item_row, pi_row, bundle_item, item_data)
 				update_packed_item_stock_data(item_row, pi_row, bundle_item, item_data, doc)
+				if not pi_row.batch_no and bundle_item.get("custom_batch_no"):
+					pi_row.batch_no = bundle_item.custom_batch_no
 				update_packed_item_price_data(pi_row, item_data, doc)
 				update_packed_item_from_cancelled_doc(item_row, bundle_item, pi_row, doc)
 
@@ -145,6 +147,7 @@ def get_product_bundle_items(item_code):
 			product_bundle_item.qty,
 			product_bundle_item.uom,
 			product_bundle_item.description,
+			product_bundle_item.custom_batch_no,
 		)
 		.where((product_bundle.new_item_code == item_code) & (product_bundle.disabled == 0))
 		.orderby(product_bundle_item.idx)

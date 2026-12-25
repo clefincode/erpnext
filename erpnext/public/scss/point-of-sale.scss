@@ -1207,11 +1207,12 @@
 	}
 }
 
-body[data-route=point-of-sale]{
+body[data-route=point-of-sale] {
 	.modal-backdrop.show {
 		opacity: 0.9;
 		background-color: #f00;
 	}
+
 	.flash-red {
 		background-color: #f00;
 		position: fixed;
@@ -1222,10 +1223,14 @@ body[data-route=point-of-sale]{
 		z-index: 9999;
 		animation: flash 1s linear infinite;
 	}
-	
+
 	@keyframes flash {
 		0% { background-color: red; }
 		50% { background-color: red; }
 		100% { background-color: red; }
+	}
+
+	.items-selector .search-field input.input-with-feedback.form-control {
+		font-size: 16px !important;
 	}
 }

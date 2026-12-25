@@ -117,29 +117,113 @@ class POSInvoiceMergeLog(Document):
 	def on_submit(self):
 		pos_invoice_docs = [frappe.get_cached_doc("POS Invoice", d.pos_invoice) for d in self.pos_invoices]
 
-		returns = [d for d in pos_invoice_docs if d.get("is_return") == 1]
-		sales = [d for d in pos_invoice_docs if d.get("is_return") == 0]
+		created_invoices = [] 
+		try:
+			returns = [d for d in pos_invoice_docs if d.get("is_return") == 1]
+			sales = [d for d in pos_invoice_docs if d.get("is_return") == 0]
 
-		sales_invoice, credit_notes = "", {}
-		sales_invoice_doc = None
-		if sales:
-			sales_invoice_doc = self.process_merging_into_sales_invoice(sales)
-			sales_invoice = sales_invoice_doc.name
+			sales_invoice, credit_notes = "", {}
+			sales_invoice_doc = None
 
-		if returns:
-			distinguished_returns = self.distinguish_return_pos_invoices(returns, sales_invoice_doc)
-			credit_notes = self.process_merging_into_credit_notes(distinguished_returns)
+			if sales:
+				sales_invoice_doc = self.process_merging_into_sales_invoice(sales)
+				sales_invoice = sales_invoice_doc.name
+				created_invoices.append(sales_invoice_doc.name)
 
-		self.save()  # save consolidated_sales_invoice & consolidated_credit_note ref in merge log
-		self.update_pos_invoices(pos_invoice_docs, sales_invoice, credit_notes)
+			if returns:
+				distinguished_returns = self.distinguish_return_pos_invoices(returns, sales_invoice_doc)
+				credit_notes = self.process_merging_into_credit_notes(distinguished_returns)
+				created_invoices.extend(list(credit_notes.keys()))
+
+			self.save()
+			self.update_pos_invoices(pos_invoice_docs, sales_invoice, credit_notes)
+
+		except Exception:
+			self._rollback_failed_merge(pos_invoice_docs, created_invoices)
+			raise
+
+
+
+	def _force_clear_bundle_links(self, invoices):
+		for si_name in invoices:
+			if not frappe.db.exists("Sales Invoice", si_name):
+				continue
+
+			items = frappe.get_all(
+				"Sales Invoice Item",
+				filters={"parent": si_name},
+				fields=["name", "serial_and_batch_bundle"]
+			)
+
+			for item in items:
+				if item.serial_and_batch_bundle:
+					frappe.db.set_value(
+						"Sales Invoice Item",
+						item.name,
+						"serial_and_batch_bundle",
+						None
+					)
+
+
+	def _rollback_failed_merge(self, pos_invoice_docs, created_invoices):
+		try:
+			self.update_pos_invoices(pos_invoice_docs)
+		except Exception:
+			pass
+
+		try:
+			self.serial_and_batch_bundle_reference_for_pos_invoice()
+
+			self._force_clear_bundle_links(created_invoices)
+
+			self.delink_serial_and_batch_bundle()
+			frappe.db.commit()
+
+		except Exception:
+			frappe.db.rollback()
+
+		for si_name in reversed(created_invoices):
+			if not si_name or not frappe.db.exists("Sales Invoice", si_name):
+				continue
+
+			try:
+				si = frappe.get_doc("Sales Invoice", si_name)
+				si.flags.ignore_validate = True
+
+				if si.docstatus == 1:
+					try:
+						si.cancel()
+					except Exception:
+						frappe.log_error(
+							frappe.get_traceback(),
+							f"Failed to cancel {si_name}, forcing delete"
+						)
+
+				frappe.delete_doc("Sales Invoice", si_name, force=1, ignore_permissions=True)
+				frappe.db.commit()
+		
+			except Exception:
+				frappe.log_error(
+					frappe.get_traceback(),
+					f"Failed cleanup for {si_name} during POS merge rollback"
+				)
+
+		if created_invoices:
+					frappe.db.sql("""
+						UPDATE `tabSales Invoice Item`
+						SET serial_and_batch_bundle = NULL
+						WHERE parent IN %s
+					""", (tuple(created_invoices),))		
 
 	def on_cancel(self):
 		pos_invoice_docs = [frappe.get_cached_doc("POS Invoice", d.pos_invoice) for d in self.pos_invoices]
 
+		linked_invoices = self.get_linked_sales_invoices()
+
 		self.update_pos_invoices(pos_invoice_docs)
 		self.serial_and_batch_bundle_reference_for_pos_invoice()
-		self.cancel_linked_invoices()
-		self.delink_serial_and_batch_bundle()
+		self.delink_serial_and_batch_bundle(linked_invoices)
+		self.cancel_linked_invoices(linked_invoices)
 
 	def process_merging_into_sales_invoice(self, data):
 		sales_invoice = self.get_new_sales_invoice()
@@ -374,9 +458,24 @@ class POSInvoiceMergeLog(Document):
 			pos_invoice = frappe.get_doc("POS Invoice", d.pos_invoice)
 			for table_name in ["items", "packed_items"]:
 				pos_invoice.set_serial_and_batch_bundle(table_name)
+	def _get_all_related_bundles(self, invoices=None):
+		invoices = invoices or []
+		bundles = set()
 
-	def delink_serial_and_batch_bundle(self):
-		bundles = self.get_serial_and_batch_bundles()
+		bundles.update(self.get_serial_and_batch_bundles() or [])
+
+		for si in invoices:
+			if frappe.db.exists("Sales Invoice", si):
+				items = frappe.get_all(
+					"Sales Invoice Item",
+					filters={"parent": si},
+					pluck="serial_and_batch_bundle"
+				)
+				bundles.update([b for b in items if b])
+
+		return list(bundles)
+	def delink_serial_and_batch_bundle(self, invoices=None):
+		bundles = self._get_all_related_bundles(invoices)
 		if not bundles:
 			return
 
@@ -384,11 +483,48 @@ class POSInvoiceMergeLog(Document):
 		query = (
 			frappe.qb.update(sle_table)
 			.set(sle_table.serial_and_batch_bundle, None)
-			.where(sle_table.serial_and_batch_bundle.isin(bundles) & sle_table.is_cancelled == 1)
+			.where(sle_table.serial_and_batch_bundle.isin(bundles))
 		)
 
 		query.run()
 
+	def get_linked_sales_invoices(self):
+		invoices = set()
+
+		if self.consolidated_invoice:
+			invoices.add(self.consolidated_invoice)
+
+		if self.consolidated_credit_note:
+			invoices.add(self.consolidated_credit_note)
+
+		pos_invoice_names = [d.pos_invoice for d in self.pos_invoices if d.pos_invoice]
+
+		if not pos_invoice_names:
+			return list(invoices)
+
+		linked_invoices = frappe.get_all(
+			"POS Invoice",
+			filters={
+				"name": ["in", pos_invoice_names],
+				"consolidated_invoice": ["is", "set"],
+			},
+			pluck="consolidated_invoice",
+		)
+		invoices.update([d for d in linked_invoices if d])
+
+		item_linked_invoices = frappe.get_all(
+			"Sales Invoice Item",
+			filters={
+				"pos_invoice": ["in", pos_invoice_names],
+				"parenttype": "Sales Invoice",
+				"docstatus": ["!=", 2],
+			},
+			pluck="parent",
+		)
+
+		invoices.update([d for d in item_linked_invoices if d])
+
+		return list(invoices)
 	def get_serial_and_batch_bundles(self):
 		pos_invoices = []
 		for d in self.pos_invoices:
@@ -407,18 +543,42 @@ class POSInvoiceMergeLog(Document):
 
 		return []
 
-	def cancel_linked_invoices(self):
-		invoices = [self.consolidated_invoice, self.consolidated_credit_note]
+	def cancel_linked_invoices(self, invoices=None):
+		invoices = set(invoices or [])
+
+		if self.consolidated_invoice:
+			invoices.add(self.consolidated_invoice)
+
+		if self.consolidated_credit_note:
+			invoices.add(self.consolidated_credit_note)
+
 		if not invoices:
 			return
 
-		invoices.reverse()
-		for si_name in invoices:
-			if not si_name:
+		sales_invoices = frappe.get_all(
+			"Sales Invoice",
+			filters={"name": ["in", list(invoices)]},
+			fields=["name", "is_return"],
+			order_by="is_return desc, creation desc",
+		)
+
+		for row in sales_invoices:
+			if not frappe.db.exists("Sales Invoice", row.name):
 				continue
-			si = frappe.get_doc("Sales Invoice", si_name)
-			si.flags.ignore_validate = True
-			si.cancel()
+
+			try:
+				si = frappe.get_doc("Sales Invoice", row.name)
+				si.flags.ignore_validate = True
+				si.flags.ignore_permissions = True
+
+				if si.docstatus == 1:
+					si.cancel()
+
+			except Exception:
+				frappe.log_error(
+					frappe.get_traceback(),
+					f"Failed to cancel linked Sales Invoice {row.name} during POS merge rollback",
+				)
 
 
 def update_item_wise_tax_detail(consolidate_tax_row, tax_row):
@@ -579,6 +739,39 @@ def split_invoices(invoices):
 	return _invoices
 
 
+def rollback_closing_entry_merge_logs(closing_entry_name):
+	merge_logs = frappe.get_all(
+		"POS Invoice Merge Log",
+		filters={"pos_closing_entry": closing_entry_name},
+		fields=["name", "docstatus"],
+		order_by="creation desc",
+	)
+
+	for row in merge_logs:
+		try:
+			if not frappe.db.exists("POS Invoice Merge Log", row.name):
+				continue
+
+			merge_log = frappe.get_doc("POS Invoice Merge Log", row.name)
+			merge_log.flags.ignore_permissions = True
+
+			if merge_log.docstatus == 1:
+				merge_log.cancel()
+
+			if frappe.db.exists("POS Invoice Merge Log", row.name):
+				frappe.delete_doc(
+					"POS Invoice Merge Log",
+					row.name,
+					force=1,
+					ignore_permissions=True,
+				)
+		except Exception:
+			frappe.log_error(
+				frappe.get_traceback(),
+				f"Failed rollback for POS Invoice Merge Log {row.name}",
+			)
+
+
 def create_merge_logs(invoice_by_customer, closing_entry=None):
 	try:
 		for customer, invoices_acc_dim in invoice_by_customer.items():
@@ -607,6 +800,7 @@ def create_merge_logs(invoice_by_customer, closing_entry=None):
 		error_message = get_error_message(message_log)
 
 		if closing_entry:
+			rollback_closing_entry_merge_logs(closing_entry.name)
 			closing_entry.set_status(update=True, status="Failed")
 			if isinstance(error_message, list):
 				error_message = json.dumps(error_message)
@@ -616,7 +810,6 @@ def create_merge_logs(invoice_by_customer, closing_entry=None):
 	finally:
 		frappe.db.commit()
 		frappe.publish_realtime("closing_process_complete", user=frappe.session.user)
-
 
 def cancel_merge_logs(merge_logs, closing_entry=None):
 	try:

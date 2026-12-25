@@ -16,11 +16,8 @@ class POSOpeningEntry(StatusUpdater):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		from erpnext.accounts.doctype.pos_opening_entry_detail.pos_opening_entry_detail import POSOpeningEntryDetail
 		from frappe.types import DF
-
-		from erpnext.accounts.doctype.pos_opening_entry_detail.pos_opening_entry_detail import (
-			POSOpeningEntryDetail,
-		)
 
 		amended_from: DF.Link | None
 		balance_details: DF.Table[POSOpeningEntryDetail]

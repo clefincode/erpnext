@@ -221,7 +221,47 @@ erpnext.PointOfSale.Payment = class {
 				return;
 			}
 
-			this.events.submit_invoice();
+			var me = this;
+			var total_before_discount = 0;
+			for(let i=0; i<doc.items.length; i++)
+			{
+				total_before_discount += doc.items[i].base_price_list_rate * doc.items[i].qty;
+			}
+			if (doc.discount_amount > 0) {
+				let d = new frappe.ui.Dialog({
+					title: 'Enter password',
+					fields: [
+						{
+							label: 'Password',
+							fieldname: 'password',
+							fieldtype: 'Password',
+							"reqd": 1,
+						}
+					],
+					primary_action_label:__('Submit'),
+					primary_action(values) {
+						frappe.db.get_list("Apply Discount Passwords",{
+							fields: ["password"]
+						}).then((data) => {							
+							for(let pass in data){																
+								if (values.password == data[pass].password) {
+									d.hide();
+									me.events.submit_invoice();
+								 	return;
+								}														
+							}	
+							frappe.msgprint("Password Incorrect.");						
+
+						});								
+						
+					}
+				});
+				
+				d.show();
+			}
+			else {
+				me.events.submit_invoice();
+			}
 		});
 
 		frappe.ui.form.on("POS Invoice", "paid_amount", (frm) => {

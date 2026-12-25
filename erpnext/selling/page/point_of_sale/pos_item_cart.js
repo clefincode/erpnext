@@ -323,6 +323,7 @@ erpnext.PointOfSale.ItemCart = class {
 				get_query: function () {
 					return {
 						filters: filters,
+						query: "kensingtonbn.www.api.api.customer_link_search"
 					};
 				},
 				onchange: function () {

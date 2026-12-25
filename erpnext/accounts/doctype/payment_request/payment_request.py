@@ -6,7 +6,7 @@ from frappe.model.document import Document
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
 from frappe.utils.background_jobs import enqueue
-from webshop.webshop.shopping_cart.cart import _get_cart_quotation, _set_price_list
+from clefincart.clefincart.shopping_cart.cart import _get_cart_quotation, _set_price_list
 
 from erpnext import get_company_currency
 from erpnext.accounts.doctype.accounting_dimension.accounting_dimension import (

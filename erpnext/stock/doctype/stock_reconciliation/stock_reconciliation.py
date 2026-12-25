@@ -34,11 +34,8 @@ class StockReconciliation(StockController):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
+		from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import StockReconciliationItem
 		from frappe.types import DF
-
-		from erpnext.stock.doctype.stock_reconciliation_item.stock_reconciliation_item import (
-			StockReconciliationItem,
-		)
 
 		amended_from: DF.Link | None
 		company: DF.Link
@@ -1534,15 +1531,18 @@ def get_stock_balance_for(
 			)
 			or 0
 		)
+		use_sbf = (row.use_serial_batch_fields if row else use_serial_batch_fields)
+		row_batch_no = (row.batch_no if row else batch_no)
+		row_current_qty = (row.current_qty if row and hasattr(row, "current_qty") else 0)
 
-		if row.use_serial_batch_fields and row.batch_no and (qty or row.current_qty):
+		if use_sbf and row_batch_no and (qty or row_current_qty):
 			rate = get_incoming_rate(
 				frappe._dict(
 					{
-						"item_code": row.item_code,
-						"warehouse": row.warehouse,
-						"qty": flt(qty or row.current_qty) * -1,
-						"batch_no": row.batch_no,
+						"item_code": row.item_code if row else item_code,
+						"warehouse": row.warehouse if row else warehouse,
+						"qty": flt(qty or row_current_qty) * -1,
+						"batch_no": row_batch_no,
 						"company": company,
 						"posting_date": posting_date,
 						"posting_time": posting_time,

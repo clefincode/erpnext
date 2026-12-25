@@ -7,7 +7,8 @@ from collections import defaultdict
 import frappe
 from frappe import _, bold
 from frappe.utils import cint, cstr, flt, get_link_to_form, getdate
-
+from frappe.query_builder.functions import CombineDatetime, Sum
+from frappe.utils import get_link_to_form
 import erpnext
 from erpnext.accounts.general_ledger import (
 	make_gl_entries,
@@ -26,6 +27,8 @@ from erpnext.stock.doctype.inventory_dimension.inventory_dimension import (
 	get_evaluated_inventory_dimension,
 )
 from erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle import (
+	get_available_batches_qty,
+	get_auto_batch_nos,
 	get_type_of_transaction,
 )
 from erpnext.stock.stock_ledger import get_items_to_be_repost
@@ -202,6 +205,271 @@ class StockController(AccountsController):
 				# remove extra whitespace and store one serial no on each line
 				row.serial_no = clean_serial_no_string(row.serial_no)
 
+
+	def check_future_stock_reconciliation_for_batch(self, item_code, warehouse, batch_no):
+		#forlaterAhmad20260825
+		return
+		if self.doctype == "Stock Reconciliation":
+			return
+		if not (item_code and warehouse and batch_no):
+			return
+
+		posting_date = self.get("posting_date")
+		posting_time = self.get("posting_time")
+
+		if not posting_date:
+			return
+
+		parent = frappe.qb.DocType("Serial and Batch Bundle")
+		child = frappe.qb.DocType("Serial and Batch Entry")
+
+		timestamp_condition = CombineDatetime(parent.posting_date, parent.posting_time) > CombineDatetime(
+			posting_date, posting_time
+		)
+
+		future_entries = (
+			frappe.qb.from_(parent)
+			.inner_join(child)
+			.on(parent.name == child.parent)
+			.select(
+				child.batch_no,
+				parent.voucher_type,
+				parent.voucher_no,
+			)
+			.distinct()
+			.where(
+				(child.batch_no == batch_no)
+				& (parent.item_code == item_code)
+				& (parent.warehouse == warehouse)
+				& (parent.docstatus == 1)
+				& (parent.is_cancelled == 0)
+				& (parent.voucher_type == "Stock Reconciliation")
+				& (parent.type_of_transaction.isin(["Inward", "Outward"]))
+			)
+			.where(timestamp_condition)
+		)
+
+		if self.name:
+			future_entries = future_entries.where(parent.voucher_no != self.name)
+
+		future_entries = future_entries.run(as_dict=True)
+
+		if not future_entries:
+			return
+
+		msg = """Since the stock reconciliation exists
+			for future dates, cancel it first. For Serial/Batch,
+			if you want to make a backdated transaction,
+			avoid using stock reconciliation.
+			For more details about the transaction,
+			please refer to the list below.
+		"""
+
+		msg += "<br><br><ul>"
+
+		for d in future_entries:
+			msg += f"<li>{d.batch_no} in {get_link_to_form(d.voucher_type, d.voucher_no)}</li>"
+
+		msg += "</li></ul>"
+
+		frappe.throw(
+			_(msg),
+			title=_("Batches Exists In Future Transaction(s)"),
+			exc=frappe.ValidationError,
+		)
+	def validate_outgoing_batch_availability(self, table_name=None):
+		table_names = [table_name] if table_name else ["items"]
+
+		if table_name is None and self.get("packed_items"):
+			table_names.append("packed_items")
+
+		requirements = {}
+
+		for current_table in table_names:
+			rows = self.get(current_table) or []
+			if not rows:
+				continue
+
+			parent_details = None
+			if current_table == "packed_items":
+				parent_details = self.get_parent_details_for_packed_items()
+
+			for row in rows:
+				for requirement in self._get_outgoing_batch_requirements(
+					row, current_table, parent_details
+				):
+					if not requirement.batch_no or not requirement.warehouse:
+						continue
+
+					key = (
+						requirement.item_code,
+						requirement.warehouse,
+						requirement.batch_no,
+					)
+
+					if key not in requirements:
+						requirements[key] = {
+							"required_qty": 0.0,
+							"rows": set(),
+							"item_code": requirement.item_code,
+							"warehouse": requirement.warehouse,
+							"batch_no": requirement.batch_no,
+						}
+
+					requirements[key]["required_qty"] += requirement.qty
+					requirements[key]["rows"].add(requirement.row_idx)
+
+		if not requirements:
+			return
+
+		precision = frappe.get_precision("Serial and Batch Entry", "qty") or 3
+		posting_date = self.get("posting_date")
+		posting_time = self.get("posting_time")
+
+		for (item_code, warehouse, batch_no), info in requirements.items():
+			kwargs = frappe._dict(
+				{
+					"item_code": item_code,
+					"warehouse": warehouse,
+					"batch_no": batch_no,
+					"posting_date": posting_date,
+					"posting_time": posting_time,
+					"consider_negative_batches": True,
+				}
+			)
+
+			self.check_future_stock_reconciliation_for_batch(item_code, warehouse, batch_no)
+
+			available_batches = get_auto_batch_nos(kwargs)
+			available_qty_map = (
+				get_available_batches_qty(available_batches) if available_batches else {}
+			)
+			available_qty = flt(available_qty_map.get(batch_no) or 0.0, precision)
+			required_qty = flt(info["required_qty"], precision)
+
+			if available_qty < required_qty - 0.0001:
+				rows = ", ".join(str(idx) for idx in sorted(info["rows"])) or "-"
+				msg = _(
+					"Batch {batch} for item {item} in warehouse {warehouse} has only {available} qty available, but {required} qty is required (rows: {rows})."
+				).format(
+					batch=bold(batch_no),
+					item=bold(item_code),
+					warehouse=bold(warehouse),
+					available=available_qty,
+					required=required_qty,
+					rows=rows,
+				)
+				frappe.throw(msg, title=_("Insufficient Batch Quantity"))
+
+	def _get_outgoing_batch_requirements(self, row, table_name, parent_details=None):
+		if not getattr(row, "item_code", None):
+			return []
+
+		type_of_transaction = get_type_of_transaction(self, row)
+		if type_of_transaction != "Outward":
+			return []
+
+		qty = self._get_row_stock_qty(row, table_name)
+		if not qty:
+			return []
+
+		warehouse = self._get_row_warehouse_for_batch_validation(
+			row, table_name, parent_details, type_of_transaction
+		)
+		if not warehouse:
+			return []
+
+		requirements = []
+		bundles = []
+
+		bundle_name = getattr(row, "serial_and_batch_bundle", None)
+		if bundle_name:
+			bundles.append(bundle_name)
+
+		rejected_bundle = getattr(row, "rejected_serial_and_batch_bundle", None)
+		if rejected_bundle and getattr(row, "rejected_qty", 0):
+			bundles.append(rejected_bundle)
+
+		for bundle in bundles:
+			doc = frappe.get_cached_doc("Serial and Batch Bundle", bundle)
+			if doc.type_of_transaction != "Outward":
+				continue
+
+			for entry in doc.entries:
+				if not entry.batch_no:
+					continue
+
+				required_qty = abs(flt(entry.qty))
+				if not required_qty:
+					continue
+
+				requirements.append(
+					frappe._dict(
+						{
+							"item_code": doc.item_code or getattr(row, "item_code", None),
+							"warehouse": doc.warehouse or warehouse,
+							"batch_no": entry.batch_no,
+							"qty": required_qty,
+							"row_idx": getattr(row, "idx", 0),
+						}
+					)
+				)
+
+		if requirements:
+			return requirements
+
+		batch_no = getattr(row, "batch_no", None)
+		if batch_no:
+			requirements.append(
+				frappe._dict(
+					{
+						"item_code": getattr(row, "item_code", None),
+						"warehouse": warehouse,
+						"batch_no": batch_no,
+						"qty": qty,
+						"row_idx": getattr(row, "idx", 0),
+					}
+				)
+			)
+
+		return requirements
+
+	def _get_row_stock_qty(self, row, table_name):
+		if self.doctype == "Stock Entry":
+			transfer_qty = getattr(row, "transfer_qty", None)
+			if transfer_qty is not None:
+				return abs(flt(transfer_qty))
+
+			return abs(flt(getattr(row, "qty", 0)))
+
+		stock_qty = getattr(row, "stock_qty", None)
+		if stock_qty:
+			return abs(flt(stock_qty))
+
+		if table_name == "packed_items":
+			qty = flt(getattr(row, "qty", 0))
+			conversion_factor = flt(getattr(row, "conversion_factor", 1)) or 1
+			return abs(qty * conversion_factor)
+
+		return abs(flt(getattr(row, "qty", 0)))
+
+	def _get_row_warehouse_for_batch_validation(
+		self, row, table_name, parent_details, type_of_transaction
+	):
+		warehouse = getattr(row, "warehouse", None)
+
+		if self.doctype == "Stock Entry":
+			if type_of_transaction == "Outward":
+				warehouse = getattr(row, "s_warehouse", None) or warehouse
+			else:
+				warehouse = getattr(row, "t_warehouse", None) or warehouse
+		elif table_name == "packed_items" and not warehouse and parent_details:
+			parent_row = parent_details.get(getattr(row, "parent_detail_docname", None))
+			if parent_row:
+				warehouse = getattr(parent_row, "warehouse", None)
+
+		return warehouse
+
 	def make_bundle_using_old_serial_batch_fields(self, table_name=None, via_landed_cost_voucher=False):
 		if self.get("_action") == "update_after_submit":
 			return
@@ -215,6 +483,9 @@ class StockController(AccountsController):
 
 		if self.doctype == "Asset Capitalization":
 			table_name = "stock_items"
+
+		if not via_landed_cost_voucher:
+			self.validate_outgoing_batch_availability(table_name)
 
 		parent_details = frappe._dict()
 		if table_name == "packed_items":

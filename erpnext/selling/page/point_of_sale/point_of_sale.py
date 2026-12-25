@@ -20,7 +20,6 @@ def get_batch_no(search_term):
 
 def search_by_term(search_term, warehouse, price_list):
 	result = search_for_serial_or_batch_or_barcode_number(search_term) or {}
-	frappe.log_error(title='result search_by_term' , message=str(result))
 	item_code = result.get("item_code", search_term)
 	serial_no = result.get("serial_no", "")
 	batch_no = result.get("batch_no", None)
@@ -209,6 +208,8 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 	current_date = frappe.utils.today()
 
 	for item in items_data:
+		
+
 		uoms = frappe.get_doc("Item", item.item_code).get("uoms", [])
 
 		item.actual_qty, _ = get_stock_availability(item.item_code, warehouse)
@@ -239,8 +240,6 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
     			    order_by="creation desc"
     			)
 				item.batch_no=batch
-			if item.item_code =='Harrods Large Cotton Logo Tote Bag Pink' or item.item_name =='Harrods Large Cotton Logo Tote Bag Pink':
-				frappe.log_error(title='batchhhhhh' , message=str(batch))
 			result.append(item)
 
 		for price in item_price:
@@ -258,8 +257,6 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
     			    fieldname="name",
     			    order_by="creation desc"
     			)
-			if item.item_code =='Harrods Large Cotton Logo Tote Bag Pink' or item.item_name =='Harrods Large Cotton Logo Tote Bag Pink':
-				frappe.log_error(title='batch' , message=str(batch))
 			result.append(
 				{
 					**item,
@@ -285,12 +282,12 @@ def get_items(start, page_length, price_list, item_group, pos_profile, search_te
 					}
 				)
 		index=index+1
-	return {"items": result}
+	filtered_result = [row for row in result if row.get("item_code")]
+	return {"items": filtered_result}
 
 
 @frappe.whitelist()
 def search_for_serial_or_batch_or_barcode_number(search_value: str) -> dict[str, str | None]:
-	frappe.log_error(title='scan_barcode' , message=str(scan_barcode(search_value)))
 
 	return scan_barcode(search_value)
 

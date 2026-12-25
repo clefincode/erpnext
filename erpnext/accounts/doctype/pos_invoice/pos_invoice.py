@@ -34,21 +34,16 @@ class POSInvoice(SalesInvoice):
 	from typing import TYPE_CHECKING
 
 	if TYPE_CHECKING:
-		from frappe.types import DF
-
 		from erpnext.accounts.doctype.payment_schedule.payment_schedule import PaymentSchedule
 		from erpnext.accounts.doctype.pos_invoice_item.pos_invoice_item import POSInvoiceItem
 		from erpnext.accounts.doctype.pricing_rule_detail.pricing_rule_detail import PricingRuleDetail
 		from erpnext.accounts.doctype.sales_invoice_advance.sales_invoice_advance import SalesInvoiceAdvance
 		from erpnext.accounts.doctype.sales_invoice_payment.sales_invoice_payment import SalesInvoicePayment
-		from erpnext.accounts.doctype.sales_invoice_timesheet.sales_invoice_timesheet import (
-			SalesInvoiceTimesheet,
-		)
-		from erpnext.accounts.doctype.sales_taxes_and_charges.sales_taxes_and_charges import (
-			SalesTaxesandCharges,
-		)
+		from erpnext.accounts.doctype.sales_invoice_timesheet.sales_invoice_timesheet import SalesInvoiceTimesheet
+		from erpnext.accounts.doctype.sales_taxes_and_charges.sales_taxes_and_charges import SalesTaxesandCharges
 		from erpnext.selling.doctype.sales_team.sales_team import SalesTeam
 		from erpnext.stock.doctype.packed_item.packed_item import PackedItem
+		from frappe.types import DF
 
 		account_for_change_amount: DF.Link | None
 		additional_discount_percentage: DF.Float
@@ -148,20 +143,7 @@ class POSInvoice(SalesInvoice):
 		shipping_address_name: DF.Link | None
 		shipping_rule: DF.Link | None
 		source: DF.Link | None
-		status: DF.Literal[
-			"",
-			"Draft",
-			"Return",
-			"Credit Note Issued",
-			"Consolidated",
-			"Submitted",
-			"Paid",
-			"Unpaid",
-			"Unpaid and Discounted",
-			"Overdue and Discounted",
-			"Overdue",
-			"Cancelled",
-		]
+		status: DF.Literal["", "Draft", "Return", "Credit Note Issued", "Consolidated", "Submitted", "Paid", "Unpaid", "Unpaid and Discounted", "Overdue and Discounted", "Overdue", "Cancelled"]
 		tax_category: DF.Link | None
 		tax_id: DF.Data | None
 		taxes: DF.Table[SalesTaxesandCharges]
@@ -501,6 +483,7 @@ class POSInvoice(SalesInvoice):
 			validate_loyalty_points(self, self.loyalty_points)
 
 	def validate_full_payment(self):
+		frappe.log_error(f"rounded_total: {self.rounded_total} + grand_total + {self.grand_total}", "POS Invoice")
 		invoice_total = flt(self.rounded_total) or flt(self.grand_total)
 		is_partial_payment_allowed = frappe.db.get_value(
 			"POS Profile", self.pos_profile, "allow_partial_payment"
@@ -512,6 +495,7 @@ class POSInvoice(SalesInvoice):
 					msg=_("Partial Payment in POS Invoice is not allowed."), exc=PartialPaymentValidationError
 				)
 
+			frappe.log_error(f"Paid Amount: {self.paid_amount}, Invoice Total: {invoice_total}", "POS Invoice")
 			if self.paid_amount < invoice_total:
 				frappe.throw(
 					msg=_("Partial Payment in POS Invoice is not allowed."), exc=PartialPaymentValidationError
@@ -754,7 +738,7 @@ class POSInvoice(SalesInvoice):
 
 
 @frappe.whitelist()
-def get_stock_availability(item_code, warehouse,batch_no='only_for_pos'):
+def get_stock_availability(item_code, warehouse,batch_no='only_for_pos',posting_date=None,posting_time=None):
 	if frappe.db.get_value("Item", item_code, "is_stock_item"):
 		is_stock_item = True
 		from erpnext.stock.doctype.batch.batch  import get_batch_qty		
@@ -764,17 +748,12 @@ def get_stock_availability(item_code, warehouse,batch_no='only_for_pos'):
 		elif batch_no == '' or batch_no == None:	
 			return 'no_batch'			
 		elif batch_no:
-			bin_qty = get_batch_qty(batch_no=batch_no, warehouse=warehouse,consider_negative_batches=True)			
-			pos_sales_qty = get_pos_reserved_qty(item_code, warehouse ,batch_no )
-		from erpnext.stock.doctype.batch.batch  import get_batch_qty		
-		if batch_no =='only_for_pos':
-			bin_qty = get_bin_qty(item_code, warehouse)
-			pos_sales_qty = get_pos_reserved_qty(item_code, warehouse )
-		elif batch_no == '' or batch_no == None:	
-			return 'no_batch'			
-		elif batch_no:
-			bin_qty = get_batch_qty(batch_no=batch_no, warehouse=warehouse,consider_negative_batches=True)			
-			pos_sales_qty = get_pos_reserved_qty(item_code, warehouse ,batch_no )
+			if posting_date and posting_time:
+				bin_qty = get_batch_qty(batch_no=batch_no, warehouse=warehouse,consider_negative_batches=True,posting_date=posting_date,posting_time=posting_time)	
+				pos_sales_qty = get_pos_reserved_qty_bydatetime(item_code, warehouse ,posting_date=posting_date,posting_time=posting_time, batch_no = batch_no )
+			else:
+				bin_qty = get_batch_qty(batch_no=batch_no, warehouse=warehouse,consider_negative_batches=True)	
+				pos_sales_qty = get_pos_reserved_qty(item_code, warehouse ,batch_no )
 		return bin_qty - pos_sales_qty, is_stock_item
 	else:
 		is_stock_item = True
@@ -848,6 +827,56 @@ def get_pos_reserved_qty(item_code, warehouse , batch_no =None):
 			)
 		).run(as_dict=True)
 		
+
+	return flt(reserved_qty[0].stock_qty) if reserved_qty else 0
+
+def get_pos_reserved_qty_bydatetime(item_code, warehouse, posting_date, posting_time, batch_no=None):
+	p_inv = frappe.qb.DocType("POS Invoice")
+	p_item = frappe.qb.DocType("POS Invoice Item")
+
+	if batch_no:
+		query = (
+			frappe.qb.from_(p_inv) 
+			.from_(p_item) 
+			.select(Sum(p_item.stock_qty).as_("stock_qty")) 
+			.where(
+				(p_inv.name == p_item.parent)
+				& (IfNull(p_inv.consolidated_invoice, "") == "")
+				& (p_item.docstatus == 1)
+				& (p_item.item_code == item_code)
+				& (p_item.warehouse == warehouse)
+				& (p_item.batch_no == batch_no)
+				& (
+					(p_inv.posting_date < posting_date)
+					| (
+						(p_inv.posting_date == posting_date)
+						& (p_inv.posting_time < posting_time)
+					)
+				)
+			)
+		)
+	else:
+		query = (
+			frappe.qb.from_(p_inv)
+			.from_(p_item)
+			.select(Sum(p_item.stock_qty).as_("stock_qty"))
+			.where(
+				(p_inv.name == p_item.parent)
+				& (IfNull(p_inv.consolidated_invoice, "") == "")
+				& (p_item.docstatus == 1)
+				& (p_item.item_code == item_code)
+				& (p_item.warehouse == warehouse)
+				& (
+					(p_inv.posting_date < posting_date)
+					| (
+						(p_inv.posting_date == posting_date)
+						& (p_inv.posting_time < posting_time)
+					)
+				)
+			)
+		)
+
+	reserved_qty = query.run(as_dict=True)
 
 	return flt(reserved_qty[0].stock_qty) if reserved_qty else 0
 

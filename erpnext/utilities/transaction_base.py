@@ -278,14 +278,18 @@ def validate_uom_is_integer(doc, uom_field, qty_fields, child_dt=None):
 				if qty:
 					precision = d.precision(f)
 					if abs(cint(qty) - flt(qty, precision)) > 0.0000001:
+						# choose a helpful item label from the child row
+						item_label = d.get("item_code") or d.get("item_name") or d.get("item") or _("(no item)")
 						frappe.throw(
 							_(
-								"Row {1}: Quantity ({0}) cannot be a fraction. To allow this, disable '{2}' in UOM {3}."
+								"Row {row}: {item} — Quantity ({qty}) cannot be a fraction for UOM {uom}. "
+								"To allow this, disable '{flag}' in UOM {uom}."
 							).format(
-								flt(qty, precision),
-								d.idx,
-								frappe.bold(_("Must be Whole Number")),
-								frappe.bold(d.get(uom_field)),
+								row=d.idx,
+								item=frappe.bold(item_label),
+								qty=flt(qty, precision),
+								uom=frappe.bold(d.get(uom_field)),
+								flag=frappe.bold(_("Must be Whole Number")),
 							),
 							UOMMustBeIntegerError,
 						)

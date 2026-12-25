@@ -29,7 +29,7 @@ from erpnext.stock.serial_batch_bundle import (
 	get_batches_from_bundle,
 )
 from erpnext.stock.serial_batch_bundle import get_serial_nos as get_serial_nos_from_bundle
-
+from frappe.utils import getdate
 
 class SerialNoExistsInFutureTransactionError(frappe.ValidationError):
 	pass
@@ -103,7 +103,7 @@ class SerialandBatchBundle(Document):
 	def validate(self):
 		if self.docstatus == 1 and self.voucher_detail_no:
 			self.validate_voucher_detail_no()
-
+		self.validate_batch_status() 
 		self.reset_serial_batch_bundle()
 		self.set_batch_no()
 		self.validate_serial_and_batch_no()
@@ -502,6 +502,9 @@ class SerialandBatchBundle(Document):
 				)
 
 	def validate_negative_batch(self, batch_no, available_qty):
+		allow_negative = cint(frappe.get_cached_value("Stock Settings", "Stock Settings", "allow_negative_stock") or 0)
+		if allow_negative:
+			return 
 		if available_qty < 0 and not self.is_stock_reco_for_valuation_adjustment(available_qty):
 			msg = f"""Batch No {bold(batch_no)} of an Item {bold(self.item_code)}
 				has negative stock
@@ -682,18 +685,31 @@ class SerialandBatchBundle(Document):
 			self.throw_error_message(f"The {self.voucher_type} # {self.voucher_no} should be submit first.")
 
 	def check_future_entries_exists(self, is_cancelled=False):
+		#forlaterAhmad20260825
+		return
 		if self.flags and self.flags.via_landed_cost_voucher:
 			return
 
-		if not self.has_serial_no:
-			return
+		serial_nos = []
+		batches = []
 
 		if self.voucher_type == "Stock Reconciliation":
 			serial_nos = self.get_serial_nos_for_validate(is_cancelled=is_cancelled)
+			batches = self.get_batches_for_validate(is_cancelled=is_cancelled)
 		else:
+			batches = [d.batch_no for d in self.entries if d.batch_no]
+
+		if (
+			self.voucher_type != "Stock Reconciliation"
+			and not self.flags.get("ignore_validate_serial_batch")
+			and self.has_serial_no
+		):
 			serial_nos = [d.serial_no for d in self.entries if d.serial_no]
 
-		if not serial_nos:
+		if self.has_batch_no and not self.has_serial_no and not batches:
+			return
+
+		if not serial_nos and not batches and not self.has_serial_no:
 			return
 
 		parent = frappe.qb.DocType("Serial and Batch Bundle")
@@ -709,35 +725,90 @@ class SerialandBatchBundle(Document):
 			.on(parent.name == child.parent)
 			.select(
 				child.serial_no,
+				child.batch_no,
 				parent.voucher_type,
 				parent.voucher_no,
 			)
+			.distinct()
 			.where(
-				(child.serial_no.isin(serial_nos))
-				& (child.parent != self.name)
+				(child.parent != self.name)
 				& (parent.item_code == self.item_code)
 				& (parent.docstatus == 1)
 				& (parent.is_cancelled == 0)
 				& (parent.type_of_transaction.isin(["Inward", "Outward"]))
 			)
 			.where(timestamp_condition)
-		).run(as_dict=True)
+		)
+
+		if self.has_batch_no and not self.has_serial_no:
+			future_entries = future_entries.where(parent.voucher_type == "Stock Reconciliation")
+
+		if serial_nos:
+			future_entries = future_entries.where(
+				(child.serial_no.isin(serial_nos))
+				| ((parent.warehouse == self.warehouse) & (parent.voucher_type == "Stock Reconciliation"))
+			)
+		elif self.has_serial_no:
+			future_entries = future_entries.where(
+				(parent.warehouse == self.warehouse) & (parent.voucher_type == "Stock Reconciliation")
+			)
+		elif batches:
+			future_entries = future_entries.where(
+				(child.batch_no.isin(batches)) & (parent.warehouse == self.warehouse)
+			)
+
+		future_entries = future_entries.run(as_dict=True)
 
 		if future_entries:
-			msg = """The serial nos has been used in the future
-				transactions so you need to cancel them first.
-				The list of serial nos and their respective
-				transactions are as below."""
+			if self.has_serial_no:
+				title = "Serial No Exists In Future Transaction(s)"
+			else:
+				title = "Batches Exists In Future Transaction(s)"
+
+			msg = """Since the stock reconciliation exists
+				for future dates, cancel it first. For Serial/Batch,
+				if you want to make a backdated transaction,
+				avoid using stock reconciliation.
+				For more details about the transaction,
+				please refer to the list below.
+			"""
 
 			msg += "<br><br><ul>"
 
 			for d in future_entries:
-				msg += f"<li>{d.serial_no} in {get_link_to_form(d.voucher_type, d.voucher_no)}</li>"
+				if self.has_serial_no:
+					msg += f"<li>{d.serial_no} in {get_link_to_form(d.voucher_type, d.voucher_no)}</li>"
+				else:
+					msg += f"<li>{d.batch_no} in {get_link_to_form(d.voucher_type, d.voucher_no)}</li>"
 			msg += "</li></ul>"
 
-			title = "Serial No Exists In Future Transaction(s)"
-
 			frappe.throw(_(msg), title=_(title), exc=SerialNoExistsInFutureTransactionError)
+
+	def get_batches_for_validate(self, is_cancelled=False):
+		batches = [d.batch_no for d in self.entries if d.batch_no]
+		skip_batches = self.get_skip_batches_for_stock_reconciliation(is_cancelled=is_cancelled)
+		batches = list(set(sorted(batches)) - set(sorted(skip_batches)))
+
+		return batches
+
+	def get_skip_batches_for_stock_reconciliation(self, is_cancelled=False):
+		data = get_stock_reco_details(self.voucher_detail_no)
+		if not data:
+			return []
+
+		if data.current_serial_and_batch_bundle:
+			current_batches = set(get_batches_from_bundle(data.current_serial_and_batch_bundle))
+			if is_cancelled:
+				return current_batches
+
+			batches = (
+				set(get_batches_from_bundle(data.serial_and_batch_bundle))
+				if data.serial_and_batch_bundle
+				else set([])
+			)
+			return list(batches.intersection(current_batches))
+
+		return []
 
 	def get_serial_nos_for_validate(self, is_cancelled=False):
 		serial_nos = [d.serial_no for d in self.entries if d.serial_no]
@@ -930,7 +1001,48 @@ class SerialandBatchBundle(Document):
 
 		if serial_batches:
 			self.validate_serial_batch_no(serial_batches)
+			
+	def validate_batch_status(self):
+		"""Throw if any batch in the bundle is disabled or expired.
+		Includes the Serial and Batch Bundle name in the error message for better traceability.
+		"""
+		today_date = getdate(today())
+		
+		bundle_name = self.name
+		
+		for d in self.entries:
+			if not d.batch_no:
+				continue
+				
+			batch = frappe.get_cached_value(
+				"Batch", d.batch_no, ["disabled", "expiry_date", "name"], as_dict=True
+			)
+			
+			if not batch:
+				continue
+				
+			disabled, expiry_date, batch_name = batch["disabled"], batch["expiry_date"], batch["name"]
 
+			batch_link = get_link_to_form("Batch", batch_name)
+
+			if disabled:
+				frappe.throw(
+					_("Bundle <b>{bundle}</b>: Batch {batch} is disabled and cannot be used.").format(
+						bundle = frappe.bold(bundle_name),
+						batch  = batch_link
+					),
+					title=_("Invalid Batch"),
+				)
+
+			if expiry_date and getdate(expiry_date) < today_date:
+				frappe.throw(
+					_("Bundle <b>{bundle}</b>: Batch {batch} has expired (expiry date: {expiry}).").format(
+						bundle = frappe.bold(bundle_name),
+						batch  = batch_link,
+						expiry = expiry_date
+					),
+					title=_("Expired Batch"),
+				)
 	def validate_serial_batch_no(self, serial_batches):
 		correct_batches = frappe._dict(
 			frappe.get_all(
@@ -2214,8 +2326,6 @@ def get_qty_based_available_batches(available_batches, qty):
 
 
 def update_available_batches(available_batches, *reserved_batches) -> None:
-	frappe.log_error(title='available_batches' , message=str(available_batches))
-	frappe.log_error(title='reserved_batches' , message=str(reserved_batches))
 	for batches in reserved_batches:
 		if batches:
 			for key, data in batches.items():
